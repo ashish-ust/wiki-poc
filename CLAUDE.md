@@ -32,7 +32,8 @@ infra/             SAM templates: data.yaml, app.yaml, samconfig.toml
 scripts/           deploy, token, export/import, reembed, seed, cost report, security check, draw.io fetch
 tests/             unit/, integration/, contract/ (per-port suites run against every adapter)
 docs/              architecture, local dev, deployment, MCP, API, testing, standards, security, costs, runbook, adr/
-.claude/           settings, hooks, skills, agents
+.claude/           settings, hooks, skills, agents (shared with GitHub Copilot)
+.github/           CI; Copilot files generated from CLAUDE.md and .claude/ (copilot-instructions.md, agents/, hooks/)
 ```
 
 ## Working rules
@@ -43,6 +44,7 @@ docs/              architecture, local dev, deployment, MCP, API, testing, stand
 - **Never deploy to prod or delete stacks without explicit confirmation** in the current message. Never run `sam deploy`, `make deploy*` or any `aws` command that changes resources unless the user asked for it in that message.
 - **Never touch work AWS profiles.** Only `wiki-personal` (region `ap-south-1`). A hook blocks other `--profile` values and `AWS_PROFILE=` assignments.
 - Never commit secrets or `.env`; placeholders go in `.env.example`. Do not commit unless asked; never push unless asked.
+- **Claude Code and GitHub Copilot share one AI config.** `CLAUDE.md` and `.claude/` are the source; `.github/copilot-instructions.md`, `.github/agents/`, `.github/hooks/` and `.vscode/settings.json` are generated from them. Change only the source, then run `make ai-sync` (`make lint`, pre-commit and CI fail when they drift). See [docs/AI_ASSISTANTS.md](docs/AI_ASSISTANTS.md).
 - Keep [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) a real first-timer guide with both the `/deploy` skill path and the manual `make` path.
 
 ## Coding standards (summary; full version in docs/CODING_STANDARDS.md)
@@ -64,4 +66,4 @@ docs/              architecture, local dev, deployment, MCP, API, testing, stand
 
 ## Skills and agents
 
-Skills in `.claude/skills/` (`/commit`, `/review`, `/test`, `/standards`, `/deploy dev`, `/local-run`, `/add-mcp-tool`, `/add-adapter`, `/release`, `/troubleshoot`, `/cost-check`, `/security-check`, `/docs-update`, `/data-ops`) wrap the `make` targets. See [.claude/skills/README.md](.claude/skills/README.md). Agents in `.claude/agents/`: `code-reviewer`, `test-writer`, `security-reviewer`, `docs-writer`.
+Skills in `.claude/skills/` (`/commit`, `/review`, `/test`, `/standards`, `/deploy dev`, `/local-run`, `/add-mcp-tool`, `/add-adapter`, `/release`, `/troubleshoot`, `/cost-check`, `/security-check`, `/docs-update`, `/data-ops`) wrap the `make` targets. See [.claude/skills/README.md](.claude/skills/README.md). Agents in `.claude/agents/`: `code-reviewer`, `test-writer`, `security-reviewer`, `docs-writer`. GitHub Copilot loads the same skills from `.claude/skills/` and the agents from their generated copies in `.github/agents/`.

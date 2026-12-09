@@ -39,6 +39,8 @@ jobs:
         run: make coverage
       - name: Hook tests
         run: uv run pytest .claude/hooks -q
+      - name: Copilot config in sync with Claude config
+        run: uv run python scripts/sync_ai_config.py --check
 
   web:
     runs-on: ubuntu-latest

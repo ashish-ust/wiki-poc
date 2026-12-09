@@ -50,3 +50,10 @@ repos:
         files: ^web/
         exclude: ^web/(public/drawio/|dist/|node_modules/)
         types: [text]
+
+      - id: ai-config-sync
+        name: Copilot config in sync with Claude config
+        language: system
+        entry: uv run python scripts/sync_ai_config.py --check
+        files: ^(CLAUDE\.md|\.claude/(settings\.json|agents/.*)|\.github/(copilot-instructions\.md|agents/.*|hooks/.*)|\.vscode/settings\.json|scripts/sync_ai_config\.py)$
+        pass_filenames: false

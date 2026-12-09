@@ -24,7 +24,7 @@ WEB_PORT ?= 5173
 .PHONY: help setup local api web lint format typecheck test test-unit test-integration test-contract \
         coverage e2e build build-web build-lambda gen-api fetch-drawio user token seed \
         deploy-data deploy-app deploy-web deploy smoke logs preflight export import reembed \
-        cost-report security clean
+        cost-report security clean ai-sync ai-check
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -59,7 +59,8 @@ seed: ## Load sample spaces and pages into the local runtime
 	$(PY) python scripts/seed.py
 
 # ------------------------------------------------------------------------------------- quality
-lint: ## ruff, mypy, import boundaries, eslint, prettier --check, cfn-lint
+lint: ## ruff, mypy, import boundaries, eslint, prettier --check, cfn-lint, AI config sync
+	$(PY) python scripts/sync_ai_config.py --check
 	$(PY) ruff check app tests scripts
 	$(PY) ruff format --check app tests scripts
 	$(PY) mypy
@@ -99,6 +100,13 @@ e2e: ## Playwright end-to-end tests against the local runtime
 
 security: ## gitleaks, dependency audits, template checks
 	$(PY) python scripts/security_check.py
+
+# ------------------------------------------------------------------------------------- AI assistants
+ai-sync: ## Regenerate the GitHub Copilot config from CLAUDE.md and .claude/ (run after editing them)
+	$(PY) python scripts/sync_ai_config.py
+
+ai-check: ## Fail if the Copilot config is out of sync with the Claude config
+	$(PY) python scripts/sync_ai_config.py --check
 
 # ------------------------------------------------------------------------------------- build
 gen-api: ## Regenerate web/src/api/schema.d.ts from the FastAPI OpenAPI schema

@@ -1,0 +1,33 @@
+{
+  "chat.tools.terminal.autoApprove": {
+    "/^make lint$/": true,
+    "/^make test$/": true,
+    "/^make format$/": true,
+    "/^make test-unit$/": true,
+    "/^make test-integration$/": true,
+    "/^make test-contract$/": true,
+    "/^make typecheck$/": true,
+    "/^make coverage$/": true,
+    "/^make help$/": true,
+    "/^uv run pytest\\b/": true,
+    "/^npm run\\b/": true,
+    "/^npm --prefix web run\\b/": true,
+    "/^git status\\b/": true,
+    "/^git diff\\b/": true,
+    "/^git log\\b/": true,
+    "/^sam validate\\b/": true,
+    "/^make deploy\\b/": false,
+    "/^make deploy-data\\b/": false,
+    "/^make deploy-app\\b/": false,
+    "/^make deploy-web\\b/": false,
+    "/^sam deploy\\b/": false,
+    "/^git push\\b/": false,
+    "/^git commit\\b/": false,
+    "/^aws\\b/": false,
+    "/^sam delete\\b/": false,
+    "/^aws cloudformation delete-stack\\b/": false,
+    "/^aws s3 rb\\b/": false,
+    "/^aws s3 rm .* --recursive.*$/": false,
+    "/^aws s3 rm --recursive.*$/": false
+  }
+}

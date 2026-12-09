@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "type": "command",
+        "bash": "python .claude/hooks/guard_aws_profile.py",
+        "powershell": "python .claude/hooks/guard_aws_profile.py",
+        "timeoutSec": 10
+      },
+      {
+        "type": "command",
+        "bash": "python .claude/hooks/guard_denied.py",
+        "powershell": "python .claude/hooks/guard_denied.py",
+        "timeoutSec": 10
+      }
+    ],
+    "PostToolUse": [
+      {
+        "type": "command",
+        "bash": "python .claude/hooks/format_on_edit.py",
+        "powershell": "python .claude/hooks/format_on_edit.py",
+        "timeoutSec": 90
+      }
+    ]
+  }
+}
