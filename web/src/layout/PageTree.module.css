@@ -1,0 +1,59 @@
+.tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tree .tree {
+  padding-left: 14px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 13.5px;
+  touch-action: none;
+}
+.row:hover {
+  background: var(--bg-hover);
+}
+.active {
+  background: var(--bg-selected);
+  font-weight: 600;
+}
+.link {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 2px 0;
+}
+.toggle {
+  border: none;
+  background: none;
+  padding: 0;
+  width: 18px;
+  color: var(--fg-subtle);
+  font-size: 11px;
+}
+.gap {
+  height: 4px;
+  margin: -2px 0;
+  border-radius: 2px;
+}
+.over {
+  background: var(--accent);
+}
+.overRow {
+  outline: 2px dashed var(--accent);
+}
+.dragging {
+  opacity: 0.4;
+}
+.loading {
+  padding-left: 28px;
+  color: var(--fg-subtle);
+}

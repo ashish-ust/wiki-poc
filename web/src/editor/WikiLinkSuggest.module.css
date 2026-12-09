@@ -1,0 +1,26 @@
+.menu {
+  position: absolute;
+  z-index: 20;
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  min-width: 240px;
+  max-width: 420px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.menu li {
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.menu li:hover,
+.selected {
+  background: var(--bg-selected);
+}
+.empty {
+  color: var(--fg-subtle);
+  cursor: default !important;
+}

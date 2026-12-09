@@ -1,0 +1,33 @@
+.wrap {
+  position: relative;
+}
+.trigger {
+  border: none;
+  background: none;
+  padding: 0 6px;
+  opacity: 0;
+}
+:global(li:hover) > div .trigger,
+.trigger:focus-visible {
+  opacity: 1;
+}
+.menu {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 150px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.menu button {
+  border: none;
+  background: none;
+  text-align: left;
+  padding: 6px 8px;
+}

@@ -1,0 +1,230 @@
+/* Design tokens. Components use these through CSS Modules; dark mode follows the OS. */
+:root {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  --bg: #ffffff;
+  --bg-subtle: #f7f8f9;
+  --bg-sunken: #f1f2f4;
+  --bg-hover: #e9ebee;
+  --bg-selected: #e9f2ff;
+  --fg: #172b4d;
+  --fg-muted: #44546f;
+  --fg-subtle: #626f86;
+  --border: #dcdfe4;
+  --border-strong: #b3b9c4;
+  --accent: #0c66e4;
+  --accent-hover: #0055cc;
+  --accent-fg: #ffffff;
+  --danger: #c9372c;
+  --success: #22a06b;
+  --warning: #e2b203;
+  --info-bg: #e9f2ff;
+  --info-border: #579dff;
+  --note-bg: #f3f0ff;
+  --note-border: #9f8fef;
+  --warning-bg: #fff7d6;
+  --warning-border: #e2b203;
+  --tip-bg: #dcfff1;
+  --tip-border: #4bce97;
+  --code-bg: #f4f5f7;
+  --mark: #fff2a8;
+  --shadow: 0 1px 3px rgb(9 30 66 / 0.15), 0 8px 24px rgb(9 30 66 / 0.12);
+  --radius: 6px;
+  --topbar-h: 52px;
+  --sidebar-w: 280px;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1d2125;
+    --bg-subtle: #22272b;
+    --bg-sunken: #161a1d;
+    --bg-hover: #2c333a;
+    --bg-selected: #1c2b41;
+    --fg: #dee4ea;
+    --fg-muted: #b6c2cf;
+    --fg-subtle: #8c9bab;
+    --border: #38414a;
+    --border-strong: #596773;
+    --accent: #579dff;
+    --accent-hover: #85b8ff;
+    --accent-fg: #1d2125;
+    --danger: #f87168;
+    --success: #4bce97;
+    --info-bg: #1c2b41;
+    --note-bg: #2b273f;
+    --warning-bg: #332e1b;
+    --tip-bg: #1c3329;
+    --code-bg: #161a1d;
+    --mark: #594a00;
+    --shadow: 0 1px 3px rgb(0 0 0 / 0.5), 0 8px 24px rgb(0 0 0 / 0.4);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--bg);
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+input,
+select,
+textarea {
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 6px 8px;
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  border-radius: var(--radius);
+  padding: 6px 12px;
+}
+button:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+button.danger {
+  color: var(--danger);
+}
+button.link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+}
+
+mark {
+  background: var(--mark);
+  color: inherit;
+  border-radius: 2px;
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+}
+
+table.grid {
+  border-collapse: collapse;
+  width: 100%;
+}
+table.grid th,
+table.grid td {
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  padding: 6px 8px;
+  vertical-align: top;
+}
+
+.boot {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--fg-subtle);
+}
+
+.muted {
+  color: var(--fg-subtle);
+}
+
+.error {
+  color: var(--danger);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+/* Print / "Save as PDF": only the page body. */
+@media print {
+  [data-print="hide"] {
+    display: none !important;
+  }
+  body {
+    background: #fff;
+    color: #000;
+  }
+  main {
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+  }
+  a {
+    color: #000;
+    text-decoration: underline;
+  }
+  pre,
+  table,
+  .panel {
+    break-inside: avoid;
+  }
+}

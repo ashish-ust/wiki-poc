@@ -1,0 +1,53 @@
+# ---- Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.import_linter_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+build/
+dist/
+
+# ---- Node / web
+node_modules/
+web/dist/
+web/public/drawio/
+web/.e2e-data/
+web/playwright-report/
+web/test-results/
+web/coverage/
+*.tsbuildinfo
+
+# ---- Local runtime data and exports (never commit content or databases)
+data/
+exports/
+
+# ---- AWS / SAM
+.aws-sam/
+
+# ---- Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ---- Editors and OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+
+# ---- Claude Code (personal settings stay local)
+.claude/settings.local.json
+
+# scripts/reembed.py and data-ops backups
+backups/

@@ -1,0 +1,220 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  wiki data stack (wiki-<env>-data): DynamoDB table, content and site buckets, S3 Vectors
+  bucket and index. Everything here is retained on stack deletion. Deploy with
+  `make deploy-data ENV=dev` (see docs/DEPLOYMENT.md).
+
+Parameters:
+  Env:
+    Type: String
+    AllowedValues: [dev, prod]
+    Description: Environment name, used in resource names and SSM paths (/wiki/<env>/...).
+  EmbedDims:
+    Type: Number
+    Default: 1024
+    Description: Embedding dimensions (Titan Text Embeddings V2 = 1024). Changing it needs a new index and a re-embed.
+  CorsOrigins:
+    Type: CommaDelimitedList
+    Default: "https://*.cloudfront.net"
+    Description: Origins allowed to upload attachments straight to the content bucket (presigned POST).
+
+Conditions:
+  IsProd: !Equals [!Ref Env, prod]
+
+Resources:
+  # ------------------------------------------------------------------ DynamoDB (single table)
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub wiki-${Env}
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: !If [IsProd, true, false]
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+        - { AttributeName: GSI1PK, AttributeType: S }
+        - { AttributeName: GSI1SK, AttributeType: S }
+        - { AttributeName: GSI2PK, AttributeType: S }
+        - { AttributeName: GSI2SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1 # labels, children in order, spaces, users, memberships
+          KeySchema:
+            - { AttributeName: GSI1PK, KeyType: HASH }
+            - { AttributeName: GSI1SK, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+        - IndexName: GSI2 # recent changes per space (updatedAt)
+          KeySchema:
+            - { AttributeName: GSI2PK, KeyType: HASH }
+            - { AttributeName: GSI2SK, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: false # AWS-owned key (free); true would switch to the AWS managed KMS key
+
+  # ------------------------------------------------------------------ S3: page Markdown + files + FTS index
+  ContentBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub wiki-${Env}-content-${AWS::AccountId}
+      VersioningConfiguration: { Status: Enabled }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      LifecycleConfiguration:
+        Rules:
+          # Page and attachment versions are the page history: never expired.
+          # The FTS file is rewritten on every index job; keep only a week of old copies.
+          - Id: fts-index-history
+            Status: Enabled
+            Prefix: index/
+            NoncurrentVersionExpiration: { NoncurrentDays: 7 }
+          - Id: abort-incomplete-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 }
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [POST, GET, HEAD]
+            AllowedOrigins: !Ref CorsOrigins
+            AllowedHeaders: ["*"]
+            ExposedHeaders: [ETag]
+            MaxAge: 3000
+
+  ContentBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ContentBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt ContentBucket.Arn, !Sub "${ContentBucket.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
+
+  # ------------------------------------------------------------------ S3: the built web app (CloudFront OAC only)
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub wiki-${Env}-site-${AWS::AccountId}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+
+  # ------------------------------------------------------------------ S3 Vectors (semantic index)
+  VectorBucket:
+    Type: AWS::S3Vectors::VectorBucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VectorBucketName: !Sub wiki-${Env}-vectors-${AWS::AccountId}
+
+  VectorIndex:
+    Type: AWS::S3Vectors::Index
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VectorBucketName: !Sub wiki-${Env}-vectors-${AWS::AccountId}
+      IndexName: chunks
+      DataType: float32
+      Dimension: !Ref EmbedDims
+      DistanceMetric: cosine
+      MetadataConfiguration:
+        # space_id, page_id and labels stay filterable (the default).
+        NonFilterableMetadataKeys: [text, title, path, anchor]
+    DependsOn: VectorBucket
+
+  # ------------------------------------------------------------------ SSM (read by the app stack and scripts)
+  TableNameParam:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /wiki/${Env}/table-name
+      Type: String
+      Value: !Ref Table
+  TableArnParam:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /wiki/${Env}/table-arn
+      Type: String
+      Value: !GetAtt Table.Arn
+  ContentBucketParam:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /wiki/${Env}/content-bucket
+      Type: String
+      Value: !Ref ContentBucket
+  SiteBucketParam:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /wiki/${Env}/site-bucket
+      Type: String
+      Value: !Ref SiteBucket
+  SiteBucketDomainParam:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /wiki/${Env}/site-bucket-domain
+      Type: String
+      Value: !GetAtt SiteBucket.RegionalDomainName
+  VectorBucketParam:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /wiki/${Env}/vector-bucket
+      Type: String
+      Value: !Sub wiki-${Env}-vectors-${AWS::AccountId}
+  VectorIndexParam:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /wiki/${Env}/vector-index
+      Type: String
+      Value: chunks
+  VectorIndexArnParam:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /wiki/${Env}/vector-index-arn
+      Type: String
+      Value: !GetAtt VectorIndex.IndexArn
+
+Outputs:
+  TableName:
+    Value: !Ref Table
+  TableArn:
+    Value: !GetAtt Table.Arn
+  ContentBucket:
+    Value: !Ref ContentBucket
+  SiteBucket:
+    Value: !Ref SiteBucket
+  VectorBucket:
+    Value: !Sub wiki-${Env}-vectors-${AWS::AccountId}
+  VectorIndex:
+    Value: chunks
+  VectorIndexArn:
+    Value: !GetAtt VectorIndex.IndexArn

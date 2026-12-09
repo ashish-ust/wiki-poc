@@ -1,0 +1,8 @@
+node_modules/
+dist/
+public/drawio/
+.e2e-data/
+playwright-report/
+test-results/
+blob-report/
+*.tsbuildinfo

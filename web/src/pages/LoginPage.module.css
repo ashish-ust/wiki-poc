@@ -1,0 +1,23 @@
+.wrap {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  background: var(--bg-subtle);
+  padding: 24px;
+}
+.card {
+  width: min(380px, 100%);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 28px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.brand {
+  margin: 0;
+  color: var(--accent);
+  font-size: 28px;
+}

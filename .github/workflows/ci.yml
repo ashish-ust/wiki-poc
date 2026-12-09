@@ -1,0 +1,117 @@
+# Lint + tests + template validation. Deploys are manual (make deploy / the /deploy skill), never from CI.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Install
+        run: |
+          uv python install 3.12
+          uv sync --frozen --extra local --extra aws
+      - name: Ruff
+        run: |
+          uv run ruff check app tests scripts
+          uv run ruff format --check app tests scripts
+      - name: Mypy
+        run: uv run mypy
+      - name: Import boundaries
+        run: uv run lint-imports
+      - name: Tests with coverage gate (app/core >= 80%)
+        env:
+          WIKI_EMBEDDER: hash
+        run: make coverage
+      - name: Hook tests
+        run: uv run pytest .claude/hooks -q
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run build
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: [python, web]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        run: |
+          uv python install 3.12
+          uv sync --frozen --extra local
+          npm ci --prefix web
+          npx --prefix web playwright install --with-deps chromium
+      - name: Playwright (login, edit, publish, search, Ask AI)
+        env:
+          WIKI_EMBEDDER: hash
+        run: make e2e
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report
+          path: web/playwright-report
+          retention-days: 7
+
+  infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Any templates?
+        id: templates
+        run: |
+          if ls infra/*.yaml >/dev/null 2>&1; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+      - uses: astral-sh/setup-uv@v7
+        if: steps.templates.outputs.present == 'true'
+      - name: cfn-lint
+        if: steps.templates.outputs.present == 'true'
+        run: |
+          uv python install 3.12
+          uv sync --frozen --only-dev
+          uv run cfn-lint infra/*.yaml
+      - uses: aws-actions/setup-sam@v3
+        if: steps.templates.outputs.present == 'true'
+        with:
+          use-installer: true
+      - name: sam validate --lint (no AWS credentials needed)
+        if: steps.templates.outputs.present == 'true'
+        run: |
+          for t in infra/*.yaml; do
+            sam validate --lint --template "$t" --region ap-south-1
+          done

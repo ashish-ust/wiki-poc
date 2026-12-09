@@ -1,0 +1,45 @@
+.wrap {
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  max-height: 65vh;
+}
+.table {
+  border-collapse: collapse;
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  table-layout: fixed;
+}
+.table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-sunken);
+  text-align: left;
+  padding: 6px 8px;
+  font-family: var(--font-sans);
+}
+.table td {
+  padding: 1px 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  vertical-align: top;
+}
+.num {
+  width: 44px;
+  color: var(--fg-subtle);
+  text-align: right;
+  user-select: none;
+  background: var(--bg-subtle);
+}
+.same {
+}
+.removed {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+}
+.added {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+}
+.empty {
+  background: var(--bg-sunken);
+}

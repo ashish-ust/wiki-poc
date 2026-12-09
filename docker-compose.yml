@@ -1,0 +1,39 @@
+# Local runtime in Docker (optional - `make local` needs no Docker).
+#   docker compose up --build                     # wiki on http://localhost:8000
+#   docker compose --profile ollama up --build    # plus an Ollama container for Ask AI
+# Create the first user:
+#   docker compose exec api /app/.venv/bin/wiki-admin create-user --email you@example.com --admin
+# draw.io files are not in the image unless you ran `make fetch-drawio` before building.
+
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      WIKI_RUNTIME: local
+      WIKI_DATA_DIR: /app/data
+      # Ollama: the compose service when the "ollama" profile is on, otherwise the host's Ollama
+      WIKI_OLLAMA_URL: ${WIKI_OLLAMA_URL:-http://host.docker.internal:11434}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: [ollama]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+    restart: unless-stopped
+    # After it starts: docker compose exec ollama ollama pull llama3.2
+    # and set WIKI_OLLAMA_URL=http://ollama:11434 in .env
+
+volumes:
+  ollama:

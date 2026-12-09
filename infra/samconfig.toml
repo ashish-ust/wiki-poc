@@ -1,0 +1,50 @@
+# SAM CLI configuration, one section per environment and stack.
+# Used by scripts/deploy.py (`make deploy-data|deploy-app ENV=dev|prod`).
+#
+# Before the first deploy (docs/DEPLOYMENT.md, step 4) replace you@example.com with your
+# email: it receives alarm and budget alerts and becomes the first wiki admin.
+# Nothing in this file is secret. Never put keys or passwords here.
+
+version = 0.1
+
+# ------------------------------------------------------------------ dev
+[dev-data.deploy.parameters]
+stack_name = "wiki-dev-data"
+region = "ap-south-1"
+profile = "wiki-personal"
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "Env=dev"
+confirm_changeset = true
+fail_on_empty_changeset = false
+
+[dev-app.deploy.parameters]
+stack_name = "wiki-dev-app"
+region = "ap-south-1"
+profile = "wiki-personal"
+resolve_s3 = true
+s3_prefix = "wiki-dev-app"
+capabilities = "CAPABILITY_IAM CAPABILITY_AUTO_EXPAND"
+parameter_overrides = "Env=dev AlertEmail=you@example.com AdminEmails=you@example.com MonthlyBudgetUsd=6 DefaultModel=nova-lite EnableClaude=false LogLevel=INFO"
+confirm_changeset = true
+fail_on_empty_changeset = false
+
+# ------------------------------------------------------------------ prod
+[prod-data.deploy.parameters]
+stack_name = "wiki-prod-data"
+region = "ap-south-1"
+profile = "wiki-personal"
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "Env=prod"
+confirm_changeset = true
+fail_on_empty_changeset = false
+
+[prod-app.deploy.parameters]
+stack_name = "wiki-prod-app"
+region = "ap-south-1"
+profile = "wiki-personal"
+resolve_s3 = true
+s3_prefix = "wiki-prod-app"
+capabilities = "CAPABILITY_IAM CAPABILITY_AUTO_EXPAND"
+parameter_overrides = "Env=prod AlertEmail=you@example.com AdminEmails=you@example.com MonthlyBudgetUsd=6 DefaultModel=nova-lite EnableClaude=false LogLevel=INFO"
+confirm_changeset = true
+fail_on_empty_changeset = false

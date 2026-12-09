@@ -1,0 +1,41 @@
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.title {
+  font-size: 26px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  padding: 4px 8px;
+  margin-left: -8px;
+}
+.title:hover,
+.title:focus {
+  border-color: var(--border-strong);
+}
+.footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 0;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+}
+.footer input {
+  width: 320px;
+}
+.warn {
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+}
+.note {
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+}

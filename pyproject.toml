@@ -1,0 +1,140 @@
+[project]
+name = "wiki"
+version = "0.1.0"
+description = "A self-hosted, Confluence-like personal wiki with draw.io, hybrid search, Ask AI and an MCP server."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi==0.165.1",
+  "pydantic==2.14.4",
+  "pydantic-settings==2.16.4",
+  "python-multipart==0.0.34",
+  "mcp==2.3.0",
+  "markdown-it-py==4.3.0",
+  "mdit-py-plugins==0.7.0",
+  "python-ulid==4.2.0",
+  "argon2-cffi==25.1.0",
+  "pyjwt[crypto]==2.15.1",
+  "structlog==26.1.0",
+  "httpx==0.29.0",
+  "defusedxml==0.7.1",
+]
+
+[project.optional-dependencies]
+# Local runtime (laptop): embeddings, vector search, web server, LLM clients.
+local = [
+  "uvicorn[standard]==0.55.0",
+  "sqlite-vec==0.1.9",
+  "fastembed==0.9.1",
+  "anthropic==2.17.0",
+  "boto3==1.44.19",
+  "truststore==0.10.5",
+]
+# AWS runtime (Lambda): only what the Lambda package needs.
+aws = [
+  "boto3==1.44.19",
+  "mangum==0.22.0",
+]
+
+[project.scripts]
+wiki-admin = "app.cli:main"
+wiki-mcp = "app.mcp.stdio:main"
+
+[dependency-groups]
+dev = [
+  "ruff==0.17.6",
+  "mypy==2.4.1",
+  "pytest==9.2.0",
+  "pytest-cov==7.1.0",
+  "hypothesis==6.170.28",
+  "moto[dynamodb,s3,sqs,cognitoidp,ssm]==5.2.6",
+  "import-linter==2.17",
+  "cfn-lint==1.61.0",
+  "pre-commit==4.7.0",
+  "boto3-stubs[dynamodb,s3,sqs,bedrock-runtime,s3vectors,ce]==1.44.19",
+  "pip-audit==2.10.1",
+]
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["web", "data", ".aws-sam", "build"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "N", "RUF", "C90"]
+# E501: ruff format owns line length; long SQL and prompt string literals are fine.
+ignore = ["RUF001", "RUF002", "RUF003", "E501"]  # we deliberately use › and → in text
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108", "S311", "N802"]
+"scripts/**" = ["S603", "S607", "T201"]
+# SQL is built only from "?" placeholders; values are always bound parameters.
+"app/adapters/**/{sqlite_store,sqlite_index,fts5,fts_s3}.py" = ["S608"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+warn_unused_configs = true
+ignore_missing_imports = true
+check_untyped_defs = true
+files = ["app"]
+
+[[tool.mypy.overrides]]
+module = ["app.core.*", "app.ports"]
+strict = true
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+markers = [
+  "aws: tests that use moto-backed AWS adapters",
+  "slow: slow tests",
+]
+filterwarnings = ["ignore::DeprecationWarning:botocore.*"]
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+
+[tool.coverage.report]
+show_missing = false
+skip_covered = true
+
+# ---------------------------------------------------------------- import-linter
+[tool.importlinter]
+root_package = "app"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "core does not import adapters, api, or infrastructure SDKs"
+type = "forbidden"
+source_modules = ["app.core", "app.ports"]
+forbidden_modules = [
+  "app.adapters", "app.api", "app.mcp", "app.indexer", "app.config", "app.wiring",
+  "sqlite3", "boto3", "botocore", "anthropic", "fastembed", "sqlite_vec", "fastapi", "httpx",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "local adapters do not import aws adapters"
+type = "independence"
+modules = ["app.adapters.local", "app.adapters.aws"]
+# The AWS factory builds a wiring.Runtime; wiring itself imports both adapter sets lazily.
+ignore_imports = ["app.adapters.aws.factory -> app.wiring"]

@@ -1,0 +1,42 @@
+.page {
+  position: relative;
+}
+.header {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.title {
+  flex: 1;
+  margin: 0;
+  font-size: 30px;
+  line-height: 1.2;
+}
+.actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.meta {
+  color: var(--fg-subtle);
+  font-size: 12.5px;
+  margin: 6px 0 8px;
+}
+.content {
+  position: relative;
+  margin: 16px 0 32px;
+}
+.banner {
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+  margin-bottom: 12px;
+}
+.commentOnSelection {
+  position: sticky;
+  bottom: 16px;
+  float: right;
+  box-shadow: var(--shadow);
+  background: var(--bg);
+}

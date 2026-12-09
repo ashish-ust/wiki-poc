@@ -1,0 +1,21 @@
+.wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.surface {
+  position: relative;
+  padding: 16px 24px 48px;
+  min-height: 50vh;
+}
+.surface :global(.ProseMirror) {
+  min-height: 45vh;
+  outline: none;
+}
+.surface :global(.ProseMirror p.is-editor-empty:first-child::before) {
+  content: attr(data-placeholder);
+  color: var(--fg-subtle);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}

@@ -1,0 +1,643 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  wiki app stack (wiki-<env>-app): API, indexer and authorizer Lambdas (arm64), HTTP API,
+  SQS + DLQ, Cognito, CloudFront, alarms and a monthly budget. Reads the data stack through
+  SSM (/wiki/<env>/...). Pay-per-use only: no VPC, NAT, provisioned concurrency or servers.
+  Build with `make build-lambda ENV=dev`, deploy with `make deploy-app ENV=dev`.
+
+Parameters:
+  Env:
+    Type: String
+    AllowedValues: [dev, prod]
+  AlertEmail:
+    Type: String
+    Description: Receives alarm and budget emails (confirm the SNS subscription mail).
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+$"
+  AdminEmails:
+    Type: String
+    Default: ""
+    Description: Comma-separated emails that become wiki admins on first login.
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 6
+    Description: AWS Budgets monthly limit in USD (about 500 INR).
+  DefaultModel:
+    Type: String
+    Default: nova-lite
+    AllowedValues: [nova-lite, haiku, haiku-5.5]
+  EnableClaude:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Allow the Claude Haiku models (needs Bedrock model access for them).
+  LogLevel:
+    Type: String
+    Default: INFO
+    AllowedValues: [DEBUG, INFO, WARNING, ERROR]
+
+Conditions:
+  IsDev: !Equals [!Ref Env, dev]
+  ClaudeEnabled: !Equals [!Ref EnableClaude, "true"]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    MemorySize: 1024
+    CodeUri: ../.aws-sam/package/ # built by `scripts/deploy.py build` (no Docker)
+    Tracing: PassThrough
+    Environment:
+      Variables:
+        WIKI_RUNTIME: aws
+        WIKI_ENV: !Ref Env
+        WIKI_LOG_LEVEL: !Ref LogLevel
+        WIKI_LOG_JSON: "true"
+        WIKI_RUN_INDEXER: "false"
+        WIKI_TABLE_NAME: !Sub "{{resolve:ssm:/wiki/${Env}/table-name}}"
+        WIKI_CONTENT_BUCKET: !Sub "{{resolve:ssm:/wiki/${Env}/content-bucket}}"
+        WIKI_VECTOR_BUCKET: !Sub "{{resolve:ssm:/wiki/${Env}/vector-bucket}}"
+        WIKI_VECTOR_INDEX: !Sub "{{resolve:ssm:/wiki/${Env}/vector-index}}"
+        WIKI_QUEUE_URL: !Ref IndexQueue
+        WIKI_COGNITO_USER_POOL_ID: !Ref UserPool
+        WIKI_COGNITO_CLIENT_ID_PARAM: !Sub /wiki/${Env}/cognito-client-id
+        WIKI_ADMIN_EMAILS: !Ref AdminEmails
+        WIKI_DEFAULT_MODEL: !Ref DefaultModel
+        WIKI_MODELS: !If
+          - ClaudeEnabled
+          - '{"nova-lite": "bedrock:apac.amazon.nova-lite-v1:0", "haiku": "bedrock:in.anthropic.claude-haiku-4-5-20251001-v1:0", "haiku-5.5": "bedrock:global.anthropic.claude-haiku-5-5"}'
+          - '{"nova-lite": "bedrock:apac.amazon.nova-lite-v1:0"}'
+
+Resources:
+  # ------------------------------------------------------------------ queue
+  IndexDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub wiki-${Env}-index-dlq
+      MessageRetentionPeriod: 1209600 # 14 days
+      SqsManagedSseEnabled: true
+
+  IndexQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub wiki-${Env}-index
+      VisibilityTimeout: 720 # 6 x the indexer timeout
+      MessageRetentionPeriod: 345600 # 4 days
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt IndexDLQ.Arn
+        maxReceiveCount: 3
+
+  # ------------------------------------------------------------------ Cognito
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub wiki-${Env}
+      UserPoolTier: ESSENTIALS
+      DeletionProtection: !If [IsDev, INACTIVE, ACTIVE]
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true # no self sign-up: admins invite users
+      AccountRecoverySetting:
+        RecoveryMechanisms: [{ Name: verified_email, Priority: 1 }]
+      MfaConfiguration: OPTIONAL
+      EnabledMfas: [SOFTWARE_TOKEN_MFA]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+          TemporaryPasswordValidityDays: 7
+      Schema:
+        - { Name: email, Required: true, Mutable: true, AttributeDataType: String }
+        - { Name: name, Required: false, Mutable: true, AttributeDataType: String }
+
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !Sub wiki-${Env}-${AWS::AccountId}
+      ManagedLoginVersion: 2
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: !Sub wiki-${Env}-web
+      GenerateSecret: false # public SPA client: authorization code + PKCE
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email, profile]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs: !If
+        - IsDev
+        - [!Sub "https://${Distribution.DomainName}/auth/callback", "http://localhost:5173/auth/callback"]
+        - [!Sub "https://${Distribution.DomainName}/auth/callback"]
+      LogoutURLs: !If
+        - IsDev
+        - [!Sub "https://${Distribution.DomainName}/", "http://localhost:5173/"]
+        - [!Sub "https://${Distribution.DomainName}/"]
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      IdTokenValidity: 60
+      AccessTokenValidity: 60
+      RefreshTokenValidity: 30
+      TokenValidityUnits: { IdToken: minutes, AccessToken: minutes, RefreshToken: days }
+
+  ManagedLoginBranding:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientId: !Ref UserPoolClient
+      UseCognitoProvidedValues: true
+
+  # The authorizer reads the client id from SSM at cold start: passing it as an env var would
+  # create a dependency cycle (client -> CloudFront -> HTTP API -> authorizer -> client).
+  CognitoClientIdParam:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /wiki/${Env}/cognito-client-id
+      Type: String
+      Value: !Ref UserPoolClient
+
+  # ------------------------------------------------------------------ Lambda functions
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub wiki-${Env}-api
+      Handler: app.lambda_api.handler
+      Timeout: 29
+      LoggingConfig: { LogGroup: !Ref ApiLogGroup }
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Sub "{{resolve:ssm:/wiki/${Env}/table-name}}"
+        - Statement:
+            - Sid: ContentBucket
+              Effect: Allow
+              Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject, s3:DeleteObject]
+              Resource: !Sub "arn:${AWS::Partition}:s3:::{{resolve:ssm:/wiki/${Env}/content-bucket}}/*"
+            - Sid: ContentBucketList
+              Effect: Allow
+              Action: [s3:ListBucket, s3:ListBucketVersions]
+              Resource: !Sub "arn:${AWS::Partition}:s3:::{{resolve:ssm:/wiki/${Env}/content-bucket}}"
+            - Sid: VectorsRead
+              Effect: Allow
+              Action: [s3vectors:QueryVectors, s3vectors:GetVectors]
+              Resource: !Sub "{{resolve:ssm:/wiki/${Env}/vector-index-arn}}"
+            - Sid: Enqueue
+              Effect: Allow
+              Action: [sqs:SendMessage]
+              Resource: !GetAtt IndexQueue.Arn
+        - Statement:
+            - Sid: Embed
+              Effect: Allow
+              Action: [bedrock:InvokeModel]
+              Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0"
+            # Cross-region inference profiles: allow the profile itself, and the underlying
+            # foundation model in whichever destination region the profile routes to, but only
+            # when the call comes through one of these profiles.
+            - Sid: ChatProfiles
+              Effect: Allow
+              Action: [bedrock:InvokeModel]
+              Resource: !If
+                - ClaudeEnabled
+                - - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/in.anthropic.claude-haiku-4-5-20251001-v1:0"
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.anthropic.claude-haiku-5-5"
+                - - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0"
+            - Sid: ChatModelsViaProfiles
+              Effect: Allow
+              Action: [bedrock:InvokeModel]
+              Resource: !If
+                - ClaudeEnabled
+                - - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/anthropic.claude-haiku-5-5"
+                  - !Sub "arn:${AWS::Partition}:bedrock:::foundation-model/anthropic.claude-haiku-5-5"
+                - - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0"
+              Condition:
+                StringLike:
+                  bedrock:InferenceProfileArn: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
+      Events:
+        Api:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Path: "/api/{proxy+}", Method: ANY }
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/health
+            Method: GET
+            Auth: { Authorizer: NONE }
+        ClientConfig:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/v1/config
+            Method: GET
+            Auth: { Authorizer: NONE }
+        Mcp:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Path: /mcp, Method: ANY }
+        McpProxy:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Path: "/mcp/{proxy+}", Method: ANY }
+
+  IndexerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub wiki-${Env}-indexer
+      Handler: app.lambda_indexer.handler
+      Timeout: 120
+      ReservedConcurrentExecutions: 1 # the single writer of index/fts.sqlite
+      LoggingConfig: { LogGroup: !Ref IndexerLogGroup }
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Sub "{{resolve:ssm:/wiki/${Env}/table-name}}"
+        - Statement:
+            - Sid: ContentRead
+              Effect: Allow
+              Action: [s3:GetObject, s3:GetObjectVersion]
+              Resource: !Sub "arn:${AWS::Partition}:s3:::{{resolve:ssm:/wiki/${Env}/content-bucket}}/*"
+            - Sid: FtsWrite
+              Effect: Allow
+              Action: [s3:PutObject]
+              Resource: !Sub "arn:${AWS::Partition}:s3:::{{resolve:ssm:/wiki/${Env}/content-bucket}}/index/*"
+            - Sid: ContentBucketList
+              Effect: Allow
+              Action: [s3:ListBucket]
+              Resource: !Sub "arn:${AWS::Partition}:s3:::{{resolve:ssm:/wiki/${Env}/content-bucket}}"
+            - Sid: VectorsWrite
+              Effect: Allow
+              Action: [s3vectors:PutVectors, s3vectors:DeleteVectors, s3vectors:GetVectors, s3vectors:QueryVectors]
+              Resource: !Sub "{{resolve:ssm:/wiki/${Env}/vector-index-arn}}"
+            - Sid: Embed
+              Effect: Allow
+              Action: [bedrock:InvokeModel]
+              Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0"
+      Events:
+        Jobs:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt IndexQueue.Arn
+            BatchSize: 5
+            FunctionResponseTypes: [ReportBatchItemFailures]
+
+  AuthorizerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub wiki-${Env}-authorizer
+      Handler: app.lambda_authorizer.handler
+      Timeout: 10
+      LoggingConfig: { LogGroup: !Ref AuthorizerLogGroup }
+      Policies:
+        - Statement:
+            - Sid: Tokens
+              Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !Sub "{{resolve:ssm:/wiki/${Env}/table-arn}}"
+            - Sid: ClientId
+              Effect: Allow
+              Action: [ssm:GetParameter]
+              Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/wiki/${Env}/cognito-client-id"
+
+  # ------------------------------------------------------------------ HTTP API
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+      Auth:
+        DefaultAuthorizer: WikiAuthorizer
+        Authorizers:
+          WikiAuthorizer:
+            FunctionArn: !GetAtt AuthorizerFunction.Arn
+            AuthorizerPayloadFormatVersion: "2.0"
+            EnableSimpleResponses: true
+            EnableFunctionDefaultPermissions: true
+            Identity:
+              Headers: [Authorization]
+              ReauthorizeEvery: 300
+
+  # ------------------------------------------------------------------ CloudFront
+  OriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub wiki-${Env}-site
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  SpaFallbackFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub wiki-${Env}-spa-fallback
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Serve index.html for client-side routes (paths without a file extension).
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          var last = request.uri.split('/').pop();
+          if (last.indexOf('.') === -1) { request.uri = '/index.html'; }
+          return request;
+        }
+
+  # Caching is effectively off (TTL 0) but Authorization is part of the key, which is what
+  # makes CloudFront forward it on GET requests too.
+  ApiCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: !Sub wiki-${Env}-api-no-cache
+        MinTTL: 0
+        DefaultTTL: 0
+        MaxTTL: 1
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: false
+          EnableAcceptEncodingBrotli: false
+          HeadersConfig:
+            HeaderBehavior: whitelist
+            Headers: [Authorization]
+          CookiesConfig: { CookieBehavior: none }
+          QueryStringsConfig: { QueryStringBehavior: all }
+
+  SiteHeadersPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub wiki-${Env}-site-headers
+        SecurityHeadersConfig:
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: !Sub >-
+              default-src 'self';
+              script-src 'self';
+              style-src 'self' 'unsafe-inline';
+              img-src 'self' data: blob: https://{{resolve:ssm:/wiki/${Env}/content-bucket}}.s3.${AWS::Region}.amazonaws.com;
+              font-src 'self' data:;
+              connect-src 'self' https://wiki-${Env}-${AWS::AccountId}.auth.${AWS::Region}.amazoncognito.com https://cognito-idp.${AWS::Region}.amazonaws.com https://{{resolve:ssm:/wiki/${Env}/content-bucket}}.s3.${AWS::Region}.amazonaws.com;
+              frame-src 'self';
+              worker-src 'self' blob:;
+              object-src 'none';
+              base-uri 'self';
+              form-action 'self' https://wiki-${Env}-${AWS::AccountId}.auth.${AWS::Region}.amazoncognito.com;
+              frame-ancestors 'self'
+          ContentTypeOptions: { Override: true }
+          FrameOptions: { FrameOption: SAMEORIGIN, Override: true }
+          ReferrerPolicy: { ReferrerPolicy: same-origin, Override: true }
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            IncludeSubdomains: true
+            Override: true
+
+  # The self-hosted draw.io editor (iframe, same origin) needs inline scripts and eval.
+  DrawioHeadersPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub wiki-${Env}-drawio-headers
+        SecurityHeadersConfig:
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: >-
+              default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval';
+              style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:;
+              connect-src 'self'; worker-src 'self' blob:; object-src 'none'; frame-ancestors 'self'
+          ContentTypeOptions: { Override: true }
+          FrameOptions: { FrameOption: SAMEORIGIN, Override: true }
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            IncludeSubdomains: true
+            Override: true
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: !Sub wiki-${Env}
+        Enabled: true
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_200 # includes India edge locations
+        DefaultRootObject: index.html
+        ViewerCertificate: { CloudFrontDefaultCertificate: true }
+        Origins:
+          - Id: site
+            DomainName: !Sub "{{resolve:ssm:/wiki/${Env}/site-bucket-domain}}"
+            OriginAccessControlId: !GetAtt OriginAccessControl.Id
+            S3OriginConfig: { OriginAccessIdentity: "" }
+          - Id: api
+            DomainName: !Sub "${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+          ResponseHeadersPolicyId: !Ref SiteHeadersPolicy
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt SpaFallbackFunction.FunctionMetadata.FunctionARN
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            Compress: true
+            CachePolicyId: !Ref ApiCachePolicy
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # Managed-AllViewerExceptHostHeader
+          - PathPattern: /mcp*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            Compress: false
+            CachePolicyId: !Ref ApiCachePolicy
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # Managed-AllViewerExceptHostHeader
+          - PathPattern: /drawio/*
+            TargetOriginId: site
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+            ResponseHeadersPolicyId: !Ref DrawioHeadersPolicy
+
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Sub "{{resolve:ssm:/wiki/${Env}/site-bucket}}"
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: CloudFrontOAC
+            Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub "arn:${AWS::Partition}:s3:::{{resolve:ssm:/wiki/${Env}/site-bucket}}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !Sub "arn:${AWS::Partition}:s3:::{{resolve:ssm:/wiki/${Env}/site-bucket}}"
+              - !Sub "arn:${AWS::Partition}:s3:::{{resolve:ssm:/wiki/${Env}/site-bucket}}/*"
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
+
+  # ------------------------------------------------------------------ logs (7 days)
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/wiki-${Env}-api
+      RetentionInDays: 7
+  IndexerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/wiki-${Env}-indexer
+      RetentionInDays: 7
+  AuthorizerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/wiki-${Env}-authorizer
+      RetentionInDays: 7
+
+  # Bedrock throttles surface as ThrottlingException in the function logs.
+  ApiBedrockThrottleFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ApiLogGroup
+      FilterPattern: '"ThrottlingException"'
+      MetricTransformations:
+        - { MetricNamespace: !Sub "Wiki/${Env}", MetricName: BedrockThrottles, MetricValue: "1", DefaultValue: 0 }
+  IndexerBedrockThrottleFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref IndexerLogGroup
+      FilterPattern: '"ThrottlingException"'
+      MetricTransformations:
+        - { MetricNamespace: !Sub "Wiki/${Env}", MetricName: BedrockThrottles, MetricValue: "1", DefaultValue: 0 }
+
+  # ------------------------------------------------------------------ alarms + budget
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub wiki-${Env}-alerts
+      Subscription:
+        - { Protocol: email, Endpoint: !Ref AlertEmail }
+
+  ApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub wiki-${Env}-api-errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref ApiFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+  IndexerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub wiki-${Env}-indexer-errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref IndexerFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+  AuthorizerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub wiki-${Env}-authorizer-errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref AuthorizerFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+  DlqDepthAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub wiki-${Env}-index-dlq
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{ Name: QueueName, Value: !GetAtt IndexDLQ.QueueName }]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+  BedrockThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub wiki-${Env}-bedrock-throttles
+      Namespace: !Sub Wiki/${Env}
+      MetricName: BedrockThrottles
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub wiki-${Env}-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+Outputs:
+  SiteUrl:
+    Value: !Sub "https://${Distribution.DomainName}"
+  DistributionId:
+    Value: !Ref Distribution
+  ApiEndpoint:
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  CognitoDomain:
+    Value: !Sub "wiki-${Env}-${AWS::AccountId}.auth.${AWS::Region}.amazoncognito.com"
+  QueueUrl:
+    Value: !Ref IndexQueue
+  DlqUrl:
+    Value: !Ref IndexDLQ
+  SiteBucket:
+    Value: !Sub "{{resolve:ssm:/wiki/${Env}/site-bucket}}"
