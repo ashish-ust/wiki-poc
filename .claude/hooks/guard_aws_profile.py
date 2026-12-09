@@ -1,8 +1,10 @@
-"""PreToolUse hook for Bash: block any AWS profile other than the personal one.
+"""PreToolUse hook for shell commands: block any AWS profile other than the personal one.
 
-Claude Code sends the tool call as JSON on stdin. Exit code 2 blocks the call and the
-message on stderr is shown to Claude. The allowed profile is ``wiki-personal`` unless
-``WIKI_AWS_PROFILE`` overrides it.
+Shared by Claude Code (``.claude/settings.json``) and GitHub Copilot (``.github/hooks``).
+Both send the tool call as JSON on stdin; ``_payload`` reads either shape. Exit code 2
+blocks the call in both (Copilot also reads the ``permissionDecision`` JSON on stdout) and
+the message on stderr is shown to the agent. The allowed profile is ``wiki-personal``
+unless ``WIKI_AWS_PROFILE`` overrides it.
 
 Blocked examples (profile != allowed):
     aws s3 ls --profile work
@@ -19,6 +21,10 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _payload import is_shell_tool, read_payload, shell_command
 
 DEFAULT_PROFILE = "wiki-personal"
 
@@ -50,22 +56,19 @@ def violations(command: str, allowed: str) -> list[str]:
 
 
 def main() -> int:
-    try:
-        payload = json.load(sys.stdin)
-    except (json.JSONDecodeError, ValueError):
-        return 0  # not our business: let Claude Code handle malformed input
-    if payload.get("tool_name") != "Bash":
-        return 0
-    command = str((payload.get("tool_input") or {}).get("command", ""))
+    payload = read_payload(sys.stdin.read())
+    if payload is None or not is_shell_tool(payload):
+        return 0  # not our business: let the agent handle malformed input
     allowed = allowed_profile()
-    bad = violations(command, allowed)
+    bad = violations(shell_command(payload), allowed)
     if bad:
-        print(
+        reason = (
             f"Blocked: this repo only uses the AWS profile '{allowed}'. "
             f"The command names {', '.join(sorted(set(bad)))}. "
-            "Never touch work AWS profiles (see CLAUDE.md).",
-            file=sys.stderr,
+            "Never touch work AWS profiles (see CLAUDE.md)."
         )
+        print(json.dumps({"permissionDecision": "deny", "permissionDecisionReason": reason}))
+        print(reason, file=sys.stderr)
         return 2
     return 0
 

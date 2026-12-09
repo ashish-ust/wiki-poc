@@ -129,3 +129,89 @@ def test_format_hook_always_exits_zero(tmp_path: Path) -> None:
             check=False,
         )
         assert result.returncode == 0
+
+
+# ---------------------------------------------------------------- GitHub Copilot payloads
+denied = _load("guard_denied")
+payload_mod = _load("_payload")
+ROOT = HERE.parent.parent
+
+
+def _run(script: str, payload: object) -> subprocess.CompletedProcess[str]:
+    stdin = payload if isinstance(payload, str) else json.dumps(payload)
+    return subprocess.run(  # noqa: S603
+        [sys.executable, str(HERE / script)],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"toolName": "run_in_terminal", "toolArgs": {"command": "aws s3 ls --profile work"}},
+        {"toolName": "bash", "toolArgs": json.dumps({"command": "AWS_PROFILE=work make deploy"})},
+        {"tool_name": "run_in_terminal", "tool_input": {"command": "aws s3 ls --profile=work"}},
+    ],
+)
+def test_guard_blocks_copilot_payloads(payload: dict[str, object]) -> None:
+    result = _run("guard_aws_profile.py", payload)
+    assert result.returncode == 2
+    assert json.loads(result.stdout)["permissionDecision"] == "deny"
+
+
+def test_payload_classifies_tools() -> None:
+    edit = {"toolName": "replace_string_in_file", "toolArgs": {"filePath": "app/x.py"}}
+    assert payload_mod.edited_path(edit) == "app/x.py"
+    assert payload_mod.read_path(edit) is None
+    read = {"toolName": "read_file", "toolArgs": {"filePath": ".env"}}
+    assert payload_mod.read_path(read) == ".env"
+    assert payload_mod.edited_path(read) is None
+    assert not payload_mod.is_shell_tool({"tool_name": "Bash", "tool_input": {}})
+
+
+RULES = [
+    ("Bash", "sam delete:*"),
+    ("Bash", "aws s3 rm * --recursive*"),
+    ("Read", "./.env"),
+    ("Read", "**/.env"),
+    ("Read", "**/*.pem"),
+]
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["sam delete --stack-name wiki-dev-app", "make lint && aws s3 rm s3://b/x --recursive"],
+)
+def test_denied_commands(command: str) -> None:
+    assert denied.blocked_command(command, RULES)
+
+
+@pytest.mark.parametrize("command", ["sam deploy", "aws s3 rm s3://b/x", "echo sam delete"])
+def test_allowed_commands(command: str) -> None:
+    assert denied.blocked_command(command, RULES) is None
+
+
+@pytest.mark.parametrize("path", [".env", "web/.env", "certs/key.pem", "/elsewhere/id.pem"])
+def test_denied_paths(path: str) -> None:
+    assert denied.blocked_path(path, ROOT, RULES)
+
+
+@pytest.mark.parametrize("path", [".env.example", "README.md", "web/src/env.ts"])
+def test_allowed_paths(path: str) -> None:
+    assert denied.blocked_path(path, ROOT, RULES) is None
+
+
+def test_denied_hook_reads_repo_settings() -> None:
+    shell = "run_in_terminal"
+    bad = _run("guard_denied.py", {"toolName": shell, "toolArgs": {"command": "sam delete"}})
+    assert bad.returncode == 2
+    assert "sam delete" in bad.stderr
+    secret = _run("guard_denied.py", {"tool_name": "read_file", "tool_input": {"filePath": ".env"}})
+    assert secret.returncode == 2
+    fine = _run("guard_denied.py", {"toolName": shell, "toolArgs": {"command": "make lint"}})
+    assert fine.returncode == 0
+    assert _run("guard_denied.py", "not json").returncode == 0

@@ -1,20 +1,25 @@
-"""PostToolUse hook for Edit/Write/MultiEdit: format the file that was touched.
+"""PostToolUse hook for file edits: format the file that was touched.
+
+Shared by Claude Code (``.claude/settings.json``) and GitHub Copilot (``.github/hooks``);
+``_payload`` reads either payload shape and ignores tools that do not edit files.
 
 * ``*.py`` -> ``uv run ruff format`` + ``uv run ruff check --fix``
 * files under ``web/`` that Prettier understands -> ``npx --prefix web prettier --write``
 
-The hook never fails the tool call: formatter problems are reported on stdout and the
+The hook never fails the tool call: formatter problems are reported on stderr and the
 exit code is always 0.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _payload import edited_path, read_payload
 
 PRETTIER_SUFFIXES = {
     ".ts",
@@ -37,14 +42,6 @@ TIMEOUT = 60
 
 def project_dir() -> Path:
     return Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd()).resolve()
-
-
-def touched_path(payload: dict[str, object]) -> Path | None:
-    tool_input = payload.get("tool_input")
-    if not isinstance(tool_input, dict):
-        return None
-    raw = tool_input.get("file_path") or tool_input.get("path")
-    return Path(str(raw)).resolve() if raw else None
 
 
 def commands_for(path: Path, root: Path) -> list[list[str]]:
@@ -83,17 +80,18 @@ def run(cmd: list[str], cwd: Path) -> str | None:
 
 
 def main() -> int:
-    try:
-        payload = json.load(sys.stdin)
-    except (json.JSONDecodeError, ValueError):
-        return 0
-    path = touched_path(payload)
-    if path is None or not path.is_file():
+    payload = read_payload(sys.stdin.read())
+    raw = edited_path(payload) if payload else None
+    if raw is None:
         return 0
     root = project_dir()
+    path = Path(raw) if Path(raw).is_absolute() else root / raw
+    path = path.resolve()
+    if not path.is_file():
+        return 0
     problems = [msg for cmd in commands_for(path, root) if (msg := run(cmd, root))]
     if problems:
-        print("format_on_edit: " + "; ".join(problems))
+        print("format_on_edit: " + "; ".join(problems), file=sys.stderr)
     return 0
 
 
