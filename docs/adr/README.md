@@ -16,3 +16,4 @@ Each record uses the same template: Status, Context, Decision, Consequences. Add
 | [0010](0010-serverless-only.md) | Serverless only, no always-on resources |
 | [0011](0011-model-aliases-and-cheap-default.md) | Model aliases with a cheap default |
 | [0012](0012-tiptap-single-renderer.md) | TipTap as the single Markdown renderer |
+| [0013](0013-one-ai-config-for-claude-and-copilot.md) | One AI assistant config for Claude Code and GitHub Copilot |

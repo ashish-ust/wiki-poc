@@ -29,7 +29,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): 
 - Breaking API or MCP changes: `feat(api)!: ...` plus a `BREAKING CHANGE:` footer.
 - Never commit `.env`, credentials, `data/` or exports. pre-commit runs gitleaks.
 
-With Claude Code, `/commit` does all of this for you.
+With Claude Code or GitHub Copilot Chat, `/commit` does all of this for you.
 
 ## Before you open a pull request
 
@@ -53,7 +53,7 @@ Details: [docs/TESTING.md](docs/TESTING.md).
 
 ## Review
 
-- Ask Claude Code for `/review` before requesting a human review; fix blockers and majors.
+- Ask Claude Code or Copilot for `/review` before requesting a human review; fix blockers and majors.
 - Reviewers check architecture boundaries (core never imports adapters), authorization in services, tests, security and docs.
 - Update the docs your change affects (`/docs-update` helps) and add an ADR in `docs/adr/` for architectural decisions.
 

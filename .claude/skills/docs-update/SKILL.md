@@ -20,7 +20,7 @@ description: Use after code changes that affect behaviour, configuration, endpoi
 | `Makefile` | README.md, CLAUDE.md, CONTRIBUTING.md, skills that call the target |
 | auth, tokens, CSP, uploads | docs/SECURITY.md |
 | tests layout, fixtures | docs/TESTING.md |
-| `.claude/**` | `.claude/skills/README.md`, CLAUDE.md |
+| `.claude/**`, `CLAUDE.md` | `.claude/skills/README.md`, CLAUDE.md, docs/AI_ASSISTANTS.md; then `make ai-sync` (never edit the generated Copilot files) |
 
 3. **Check claims against code**, not memory: every endpoint, variable, target and file path mentioned must exist (`grep` for it). Delegate long rewrites to the `docs-writer` agent.
 4. **ADRs:** a new architectural decision (new port or adapter type, storage, auth, deployment shape, model default) gets `docs/adr/NNNN-short-title.md` with Status, Context, Decision, Consequences. Superseded ADRs get `Status: Superseded by NNNN`; never delete one.

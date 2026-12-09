@@ -82,6 +82,7 @@ A step-by-step first deployment, with both the Claude Code path (`/deploy dev`) 
 | [PROJECT_CONTEXT.md](docs/PROJECT_CONTEXT.md) | the full requirements and design |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | branches, commits, reviews |
 | [CLAUDE.md](CLAUDE.md), [.claude/skills/README.md](.claude/skills/README.md) | working with Claude Code in this repo |
+| [docs/AI_ASSISTANTS.md](docs/AI_ASSISTANTS.md) | using GitHub Copilot alongside Claude Code; keeping both configs in sync |
 
 ## Project layout
 

@@ -38,3 +38,7 @@ Each skill lives in `.claude/skills/<name>/SKILL.md`. Skills call `make` targets
 - `hooks/format_on_edit.py` (after every edit) runs ruff on Python files and Prettier on `web/` files.
 
 Hook tests: `uv run pytest .claude/hooks -q`.
+
+## GitHub Copilot
+
+Copilot uses this same setup: it loads these skills from `.claude/skills/` directly, and `make ai-sync` generates its agents, hooks, instructions and terminal auto-approve list from `.claude/` and `CLAUDE.md`. Copilot has no deny list, so its hooks also run `hooks/guard_denied.py`, which enforces the `deny` rules of `settings.json`. Hook scripts must accept both payload shapes (use `hooks/_payload.py`) and filter by tool themselves, because Copilot hooks have no matcher. Details: [docs/AI_ASSISTANTS.md](../../docs/AI_ASSISTANTS.md).
